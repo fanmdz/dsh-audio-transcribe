@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Audio transcription",
+    "description": "Transcribes attached audio files into a timestamped transcript."
+  }
+}

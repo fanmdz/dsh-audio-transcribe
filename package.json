@@ -1,0 +1,27 @@
+{
+  "name": "dsh-audio-transcribe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Transcribe attached audio files (mp3/wav) into a timestamped transcript.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dependencies": {
+    "mpg123-decoder": "^1.0.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

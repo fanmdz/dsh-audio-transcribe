@@ -432,23 +432,55 @@ export function apply(ctx, config = {}) {
           endMs: g.endMs,
         }))
 
-        const results = await mapLimit(units, concurrency, async (unit) => {
-          const from = Math.floor((unit.startMs / 1000) * TARGET_RATE)
-          const to = Math.min(mono.length, Math.ceil((unit.endMs / 1000) * TARGET_RATE))
-          const slice = mono.subarray(Math.max(0, from), Math.max(from + 1, to))
-          let wav = toWav(slice, TARGET_RATE)
-          if (wav.length > MAX_ASR_BYTES) wav = wav.subarray(0, MAX_ASR_BYTES)
-          const text = await transcribeChunk(apiKey, baseUrl, wav)
-          return { unit, text }
-        })
+        // 对一组单元跑 ASR；空块自动放宽窗口重试一次
+        const runOn = async (list) => {
+          const done = await mapLimit(list, concurrency, async (unit) => {
+            const sliceFor = (padMs) => {
+              const from = Math.max(0, Math.floor(((unit.startMs - padMs) / 1000) * TARGET_RATE))
+              const to = Math.min(
+                mono.length,
+                Math.ceil(((unit.endMs + padMs) / 1000) * TARGET_RATE),
+              )
+              const slice = mono.subarray(from, Math.max(from + 1, to))
+              let wav = toWav(slice, TARGET_RATE)
+              if (wav.length > MAX_ASR_BYTES) wav = wav.subarray(0, MAX_ASR_BYTES)
+              return wav
+            }
+            let text = await transcribeChunk(apiKey, baseUrl, sliceFor(0))
+            if (!text) {
+              // 空结果：窗口前后各放宽 1.5 秒再试（常见于切在字中间或极短块）
+              text = await transcribeChunk(apiKey, baseUrl, sliceFor(1500))
+            }
+            return { unit, text }
+          })
 
-        const lines = []
-        let chars = 0
-        for (const { unit, text } of results) {
-          if (!text) continue
-          chars += text.length
-          for (const sentence of splitSentences(text, unit.startMs, unit.endMs)) {
-            lines.push(`[${stamp(sentence.at)}] ${sentence.text}`)
+          const out = []
+          let n = 0
+          for (const { unit, text } of done) {
+            if (!text) continue
+            n += text.length
+            for (const sentence of splitSentences(text, unit.startMs, unit.endMs)) {
+              out.push(`[${stamp(sentence.at)}] ${sentence.text}`)
+            }
+          }
+          return { lines: out, chars: n }
+        }
+
+        let { lines, chars } = await runOn(units)
+
+        if (!lines.length) {
+          // 所有分块都返回空：退回「整段按 110 秒窗口」重来一次，避免交出空文稿
+          const windows = []
+          const stepMs = MAX_ASR_SECONDS * 1000
+          const totalMs = durationSeconds * 1000
+          for (let start = 0; start < totalMs; start += stepMs) {
+            windows.push({ startMs: start, endMs: Math.min(totalMs, start + stepMs) })
+          }
+          const retry = await runOn(windows)
+          lines = retry.lines
+          chars = retry.chars
+          if (!lines.length) {
+            throw new Error('ASR 对所有分块都返回了空结果：音频可能整段静音、码率过低，或接口异常。')
           }
         }
 
@@ -458,7 +490,7 @@ export function apply(ctx, config = {}) {
           `---\n` +
           `source: "${path.basename(file)}"\n` +
           `duration: ${Math.round(durationSeconds)}s\n` +
-          `segments: ${results.length}\n` +
+          `segments: ${lines.length}\n` +
           `created: "${new Date().toISOString()}"\n` +
           `---\n\n` +
           `> 由 DeepSeek ASR 转写，时间戳按语音活动切分推算；电话录音的姓名与数字建议人工复核。\n\n`
@@ -468,7 +500,7 @@ export function apply(ctx, config = {}) {
           ok: true,
           transcriptPath: outPath,
           durationSeconds: Math.round(durationSeconds),
-          segments: results.length,
+          segments: lines.length,
           chars,
           preview: lines.slice(0, 8).join('\n'),
         }

@@ -1,6 +1,6 @@
-{
+﻿{
   "name": "dsh-audio-transcribe",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Transcribe attached audio files (mp3/wav) into a timestamped transcript.",

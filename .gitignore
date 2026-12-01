@@ -1,4 +1,9 @@
-﻿node_modules/
+# 依赖与构建产物
+node_modules/
 package-lock.json
-*.transcript.md
+
+# 本地模型（本版本不需要）
 models/
+
+# 生成的文稿
+*.transcript.md
